@@ -1,0 +1,287 @@
+// Tumbleworks — the game itself. One job: own the loop, the modes, the HUD
+// and the rules that sit on top of the physics — budgets, stars, win/lose,
+// demos. The physics lives in physics.js; the parts in parts.js; the
+// drawing in render.js. This file only conducts them.
+import { WORLD, PALETTE, PARTS, LEVELS, STARS } from './config.js';
+import { PhysicsWorld } from './physics.js';
+import { makeBeam, makeBlock, makeWheel, makeRope, makeBall, makeEgg, eraseAt, sweep } from './parts.js';
+import { buildLevel, updateLevel, buildDemo, boltToGround } from './levels.js';
+import { drawBackground, drawGround, drawParts } from './render.js';
+import { Effects } from './effects.js';
+import { SoundBank } from './audio.js';
+import { Input } from './input.js';
+
+const $ = (id) => document.getElementById(id);
+
+export class Game {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.world = new PhysicsWorld();
+    this.fx = new Effects();
+    this.sound = new SoundBank();
+    this.input = new Input(canvas, this);
+    this.tool = 'beam';
+    this.snapEnabled = true;
+    this.paused = false;
+    this.slowmo = false;
+    this.gravityMul = 1;
+    this.wind = 0;
+    this.mode = 'menu';
+    this.level = null;
+    this.undoStack = [];
+    this.lastTime = 0;
+    this.acc = 0;
+    this.elapsed = 0;
+
+    this.world.onBreak = (x, y, kind) => {
+      this.fx.chipBurst(x, y, kind === 'rope' ? PALETTE.rope : PALETTE.wood);
+      this.fx.burst(x, y, 8, 'rgba(176,125,74,0.8)', 90);
+      this.sound.snap();
+    };
+    this.world.onImpact = (p, speed) => {
+      if (p.tag === 'egg') {
+        if (speed > 200 && !p.dead) {
+          p.dead = true;
+          this.fx.chipBurst(p.x, p.y, PALETTE.egg);
+          this.fx.floatText(p.x, p.y - 30, 'CRACK!', '#d9442b');
+          this.sound.snap();
+        }
+        return;
+      }
+      if (speed > 300) {
+        this.fx.ring(p.x, p.y);
+        this.fx.burst(p.x, p.y, 6, 'rgba(120,100,70,0.7)', 70);
+        this.sound.thunk(Math.min(1, speed / 600));
+      }
+    };
+
+    this.wireUI();
+    this.showMenu();
+    requestAnimationFrame((t) => this.loop(t));
+  }
+
+  // ---- modes -------------------------------------------------------------
+  loadLevel(id) {
+    this.level = buildLevel(this.world, id);
+    this.mode = 'play';
+    this.undoStack = [];
+    this.elapsed = 0;
+    this.paused = false;
+    $('menu').hidden = true;
+    $('banner').hidden = true;
+    this.updateHUD();
+  }
+
+  loadDemo(name) {
+    this.level = buildDemo(this.world, name);
+    this.mode = 'play';
+    this.undoStack = [];
+    this.elapsed = 0;
+    $('menu').hidden = true;
+    $('banner').hidden = true;
+    this.updateHUD();
+  }
+
+  showMenu() {
+    this.mode = 'menu';
+    this.level = buildLevel(this.world, 'free');
+    $('menu').hidden = false;
+    $('banner').hidden = true;
+  }
+
+  // ---- building ----------------------------------------------------------
+  placePart(kind, x1, y1, x2, y2, angle = 0) {
+    if (this.mode !== 'play' || !this.level) return;
+    const cost = PARTS[kind].cost;
+    const budget = LEVELS.find((l) => l.id === this.level.id).budget;
+    if (this.level.used + cost > budget) {
+      this.fx.floatText(640, 200, 'Out of parts! Undo something first.', '#d9442b');
+      return;
+    }
+    let part = null;
+    if (kind === 'beam') part = makeBeam(this.world, x1, y1, x2, y2);
+    else if (kind === 'block') part = makeBlock(this.world, x1, y1, 64, 64, angle);
+    else if (kind === 'wheel') part = makeWheel(this.world, x1, y1);
+    else if (kind === 'rope') part = makeRope(this.world, x1, y1, x2, y2);
+    else if (kind === 'ball') part = makeBall(this.world, x1, y1);
+    else if (kind === 'egg') part = makeEgg(this.world, x1, y1);
+    if (!part) return;
+    boltToGround(this.world);
+    this.level.used += cost;
+    this.undoStack.push({ part, cost });
+    this.sound.thunk(0.2);
+    this.updateHUD();
+  }
+
+  eraseAt(x, y) {
+    if (this.mode !== 'play') return;
+    if (eraseAt(this.world, x, y) > 0) {
+      sweep(this.world);
+      this.sound.snap();
+    }
+  }
+
+  undo() {
+    const last = this.undoStack.pop();
+    if (!last) return;
+    for (const p of last.part.pts) this.world.removeParticle(p);
+    sweep(this.world);
+    this.level.used = Math.max(0, this.level.used - last.cost);
+    this.updateHUD();
+  }
+
+  clearLevel() {
+    if (this.level) this.loadLevel(this.level.id);
+  }
+
+  // ---- controls ----------------------------------------------------------
+  setTool(tool) {
+    this.tool = tool;
+    document.querySelectorAll('#toolbar [data-tool]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.tool === tool);
+    });
+    $('toolDesc').textContent = PARTS[tool]?.desc ?? (tool === 'erase' ? 'Drag to delete parts.' : 'Drag the wrecking ball — or any loose part — and fling it.');
+  }
+
+  togglePause() { this.paused = !this.paused; $('pauseBtn').textContent = this.paused ? '▶ Play' : '⏸ Pause'; }
+  toggleGrid() { this.snapEnabled = !this.snapEnabled; $('gridBtn').classList.toggle('active', this.snapEnabled); }
+  toggleSlow() { this.slowmo = !this.slowmo; $('slowBtn').classList.toggle('active', this.slowmo); }
+
+  // ---- HUD ---------------------------------------------------------------
+  updateHUD() {
+    const level = LEVELS.find((l) => l.id === (this.level?.id ?? 'free'));
+    $('levelName').textContent = level.name;
+    $('objective').textContent = level.goal;
+    if (level.budget === Infinity) {
+      $('budget').textContent = 'Parts: ∞ (free build)';
+    } else {
+      $('budget').textContent = `Parts: ${this.level.used} / ${level.budget}`;
+    }
+    const stars = this.level?.stars ?? 0;
+    $('stars').textContent = stars > 0 ? '★'.repeat(stars) + '☆'.repeat(3 - stars) : '☆☆☆';
+  }
+
+  showBanner(kind, title, sub) {
+    $('bannerTitle').textContent = title;
+    $('bannerSub').textContent = sub;
+    $('banner').hidden = false;
+    $('banner').dataset.kind = kind;
+  }
+
+  // ---- loop --------------------------------------------------------------
+  loop(t) {
+    requestAnimationFrame((nt) => this.loop(nt));
+    const dt = Math.min(0.05, (t - this.lastTime) / 1000 || 0.016);
+    this.lastTime = t;
+    if (this.mode === 'play' && !this.paused) {
+      const scale = this.slowmo ? 0.35 : 1;
+      this.acc += dt * scale;
+      let n = 0;
+      while (this.acc >= 1 / 60 && n < 3) {
+        this.world.step(1 / 60, WORLD.gravity * this.gravityMul, this.wind, WORLD.breakStrain);
+        this.acc -= 1 / 60;
+        n++;
+      }
+      this.elapsed += dt * scale;
+      const result = updateLevel(this.world, this.level, dt * scale, this.fx);
+      if (result === 'won') this.onWin();
+      else if (result === 'lost') this.onLose();
+      $('timer').textContent = this.level.id === 'egg'
+        ? `Swings: ${this.level.swings} / 3`
+        : `Time: ${this.elapsed.toFixed(1)}s`;
+    }
+    this.fx.update(dt);
+    this.draw();
+  }
+
+  onWin() {
+    const level = LEVELS.find((l) => l.id === this.level.id);
+    const stars = STARS[this.level.id](this.level.used, level.par);
+    this.level.stars = stars;
+    this.updateHUD();
+    this.sound.chime();
+    this.fx.floatText(640, 240, '★'.repeat(stars) + (stars < 3 ? '☆'.repeat(3 - stars) : ''), '#3e9b4f');
+    this.showBanner('win', 'It holds! ' + '★'.repeat(stars), `You finished "${level.name}" with ${this.level.used} parts. Break it and try for more stars — or take the next challenge.`);
+  }
+
+  onLose() {
+    this.sound.sad();
+    this.showBanner('lose', 'The egg cracked!', 'The shelter was not enough. Rebuild it stronger and try again.');
+  }
+
+  // ---- drawing ------------------------------------------------------------
+  draw() {
+    const ctx = this.ctx;
+    drawBackground(ctx, WORLD.width, WORLD.height);
+    drawGround(ctx, this.world);
+    if (this.level?.flag) this.drawFlag(ctx, this.level.flag);
+    drawParts(ctx, this.world, this.input.ghost());
+    this.fx.draw(ctx);
+    // Soft vignette for the hand-drawn feel.
+    ctx.strokeStyle = 'rgba(58,46,40,0.18)';
+    ctx.lineWidth = 24;
+    ctx.strokeRect(0, 0, WORLD.width, WORLD.height);
+  }
+
+  drawFlag(ctx, flag) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(58,46,40,0.35)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([4, 6]);
+    ctx.beginPath(); ctx.arc(flag.x, flag.y, flag.r, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.strokeStyle = PALETTE.ink; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.moveTo(flag.x, flag.y + 30); ctx.lineTo(flag.x, flag.y - 46); ctx.stroke();
+    ctx.fillStyle = PALETTE.flag;
+    ctx.beginPath();
+    ctx.moveTo(flag.x, flag.y - 46);
+    ctx.lineTo(flag.x + 34, flag.y - 34);
+    ctx.lineTo(flag.x, flag.y - 22);
+    ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+
+  // ---- UI wiring -----------------------------------------------------------
+  wireUI() {
+    document.querySelectorAll('#toolbar [data-tool]').forEach((b) => {
+      b.addEventListener('click', () => this.setTool(b.dataset.tool));
+    });
+    document.querySelectorAll('#levelBar [data-level]').forEach((b) => {
+      b.addEventListener('click', () => this.loadLevel(b.dataset.level));
+    });
+    $('pauseBtn').addEventListener('click', () => this.togglePause());
+    $('slowBtn').addEventListener('click', () => this.toggleSlow());
+    $('gridBtn').addEventListener('click', () => this.toggleGrid());
+    $('undoBtn').addEventListener('click', () => this.undo());
+    $('clearBtn').addEventListener('click', () => this.clearLevel());
+    $('soundBtn').addEventListener('click', () => {
+      this.sound.muted = !this.sound.muted;
+      $('soundBtn').textContent = this.sound.muted ? '🔇 Sound off' : '🔊 Sound on';
+    });
+    $('exampleBtn').addEventListener('click', () => {
+      if (this.level) this.loadDemo(this.level.id === 'free' ? 'cover' : this.level.id);
+    });
+    $('menuBtn').addEventListener('click', () => this.showMenu());
+    $('gravity').addEventListener('input', (e) => { this.gravityMul = parseFloat(e.target.value); $('gravityVal').textContent = this.gravityMul.toFixed(1) + '×'; });
+    $('wind').addEventListener('input', (e) => { this.wind = parseFloat(e.target.value); $('windVal').textContent = (this.wind > 0 ? '+' : '') + this.wind; });
+    document.querySelectorAll('#menu [data-level]').forEach((b) => {
+      b.addEventListener('click', () => this.loadLevel(b.dataset.level));
+    });
+    $('againBtn').addEventListener('click', () => { if (this.level) this.loadLevel(this.level.id); });
+    $('menuBtn2').addEventListener('click', () => this.showMenu());
+    this.setTool('beam');
+  }
+}
+
+// Boot. ?demo=bridge|tower|egg|cover auto-plays a solved example (also
+// what the screenshots are taken from); ?level=<id> jumps straight in.
+const canvas = document.getElementById('game');
+const game = new Game(canvas);
+const params = new URLSearchParams(location.search);
+const demo = params.get('demo');
+const level = params.get('level');
+if (demo) game.loadDemo(demo);
+else if (level) game.loadLevel(level);
+window.__tumble = { game, world: game.world };
+window.__tumbleReady = true;

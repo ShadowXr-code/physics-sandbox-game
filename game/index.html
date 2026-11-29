@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tumbleworks — a physics sandbox</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #e8dcc3;
+    font-family: "Trebuchet MS", "Segoe UI", sans-serif;
+    color: #3a2e28;
+    display: flex; justify-content: center;
+    min-height: 100vh;
+  }
+  #wrap { width: 1280px; max-width: 100vw; padding: 10px 14px 20px; }
+  header { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; }
+  h1 { font-size: 30px; letter-spacing: 0.5px; }
+  h1 span { color: #d9442b; }
+  #levelBar { display: flex; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+  button {
+    font-family: inherit; font-size: 14px; font-weight: bold;
+    background: #fbf3df; color: #3a2e28;
+    border: 2px solid #3a2e28; border-radius: 10px;
+    padding: 7px 12px; cursor: pointer;
+    box-shadow: 2px 2px 0 #3a2e28;
+  }
+  button:hover { background: #f3e6c8; }
+  button:active { transform: translate(1px, 1px); box-shadow: 1px 1px 0 #3a2e28; }
+  button.active { background: #d9442b; color: #fbf3df; }
+  #toolbar {
+    display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
+    margin: 10px 0; padding: 10px 12px;
+    background: #fbf3df; border: 2px solid #3a2e28; border-radius: 12px;
+  }
+  #toolbar .sep { width: 2px; height: 28px; background: #d8c9a8; margin: 0 4px; }
+  #toolbar .swatch { display: inline-block; width: 14px; height: 14px; border-radius: 4px; border: 1px solid #3a2e28; margin-right: 6px; vertical-align: -2px; }
+  #toolDesc { font-size: 13px; color: #6b5844; margin-left: auto; max-width: 340px; }
+  #stage { position: relative; border: 3px solid #3a2e28; border-radius: 14px; overflow: hidden; background: #cfe3ee; }
+  canvas { display: block; width: 100%; height: auto; cursor: crosshair; touch-action: none; }
+  #hud {
+    display: flex; gap: 18px; align-items: center; flex-wrap: wrap;
+    margin: 10px 0; padding: 9px 14px;
+    background: #fbf3df; border: 2px solid #3a2e28; border-radius: 12px;
+    font-size: 15px;
+  }
+  #hud b { font-size: 16px; }
+  #objective { flex: 1; min-width: 280px; color: #6b5844; }
+  #stars { color: #e8b23a; font-size: 20px; letter-spacing: 2px; }
+  #controls {
+    display: flex; gap: 14px; align-items: center; flex-wrap: wrap;
+    padding: 10px 14px; background: #fbf3df;
+    border: 2px solid #3a2e28; border-radius: 12px; font-size: 14px;
+  }
+  #controls label { display: flex; align-items: center; gap: 8px; }
+  #controls input[type="range"] { width: 130px; accent-color: #d9442b; }
+  footer { margin-top: 10px; font-size: 13px; color: #6b5844; line-height: 1.5; }
+  footer b { color: #3a2e28; }
+  /* Menu overlay */
+  .overlay {
+    position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 14px;
+    background: rgba(247, 234, 208, 0.94); z-index: 5; text-align: center; padding: 20px;
+  }
+  .overlay h2 { font-size: 40px; }
+  .overlay h2 span { color: #d9442b; }
+  .overlay p { max-width: 560px; font-size: 16px; line-height: 1.5; color: #6b5844; }
+  .cards { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+  .card {
+    width: 250px; text-align: left; padding: 14px;
+    background: #fffaf0; border: 2px solid #3a2e28; border-radius: 12px;
+    box-shadow: 3px 3px 0 #3a2e28; cursor: pointer;
+  }
+  .card:hover { background: #f3e6c8; }
+  .card h3 { font-size: 18px; margin-bottom: 6px; }
+  .card p { font-size: 13px; color: #6b5844; line-height: 1.45; }
+  .card .tag { display: inline-block; margin-top: 8px; font-size: 12px; font-weight: bold; color: #d9442b; }
+  #banner[data-kind="win"] { background: rgba(232, 245, 220, 0.96); }
+  #banner[data-kind="lose"] { background: rgba(248, 224, 214, 0.96); }
+  #bannerTitle { font-size: 36px; }
+  #bannerSub { max-width: 520px; }
+  .row { display: flex; gap: 10px; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <header>
+    <h1>Tumble<span>works</span></h1>
+    <div id="levelBar">
+      <button data-level="bridge">Bridge the Gap</button>
+      <button data-level="tower">Topple the Tower</button>
+      <button data-level="egg">Guard the Egg</button>
+      <button data-level="free">Free Build</button>
+    </div>
+  </header>
+
+  <div id="toolbar">
+    <button data-tool="beam"><span class="swatch" style="background:#b07d4a"></span>Beam <small>(1)</small></button>
+    <button data-tool="block"><span class="swatch" style="background:#d09a5e"></span>Block <small>(2)</small></button>
+    <button data-tool="wheel"><span class="swatch" style="background:#3a2e28"></span>Wheel <small>(3)</small></button>
+    <button data-tool="rope"><span class="swatch" style="background:#c9a86a"></span>Rope <small>(4)</small></button>
+    <button data-tool="ball"><span class="swatch" style="background:#d9442b"></span>Ball <small>(5)</small></button>
+    <button data-tool="egg"><span class="swatch" style="background:#f6efdd"></span>Egg <small>(6)</small></button>
+    <span class="sep"></span>
+    <button data-tool="grab">✋ Grab</button>
+    <button data-tool="erase">⌫ Erase</button>
+    <button id="gridBtn" class="active">▦ Grid</button>
+    <span id="toolDesc">Drag between two points. Welds to anything it touches.</span>
+  </div>
+
+  <div id="stage">
+    <canvas id="game" width="1280" height="720"></canvas>
+    <div id="menu" class="overlay">
+      <h2>Tumble<span>works</span></h2>
+      <p>Build with beams, blocks, wheels and rope. Everything sags, swings and
+      breaks the way real things do — so build it strong, then break it on purpose.</p>
+      <div class="cards">
+        <div class="card" data-level="bridge">
+          <h3>🌉 Bridge the Gap</h3>
+          <p>Roll the steel ball across the gap to the green flag. A bridge that sags is fine — a bridge that snaps is not.</p>
+          <span class="tag">14 parts · 3 stars</span>
+        </div>
+        <div class="card" data-level="tower">
+          <h3>🏗️ Topple the Tower</h3>
+          <p>Twelve crates on a platform, one wrecking ball on a crane. Drag the ball back, let go, and watch it fall.</p>
+          <span class="tag">3 swings · 3 stars</span>
+        </div>
+        <div class="card" data-level="egg">
+          <h3>🥚 Guard the Egg</h3>
+          <p>The wrecking ball swings three times. Build a shelter the egg can survive — it cracks at one hard knock.</p>
+          <span class="tag">12 parts · 3 stars</span>
+        </div>
+        <div class="card" data-level="free">
+          <h3>🔧 Free Build</h3>
+          <p>No budget, no timer. Build a bridge, a cart, a catapult — then knock it all down and start over.</p>
+          <span class="tag">Unlimited parts</span>
+        </div>
+      </div>
+    </div>
+    <div id="banner" class="overlay" hidden>
+      <h2 id="bannerTitle">It holds!</h2>
+      <p id="bannerSub"></p>
+      <div class="row">
+        <button id="againBtn">↻ Play again</button>
+        <button id="menuBtn2">Choose a level</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="hud">
+    <b id="levelName">Tumbleworks</b>
+    <span id="objective">Pick a level to begin.</span>
+    <span id="budget">Parts: —</span>
+    <span id="stars">☆☆☆</span>
+    <span id="timer">Time: 0.0s</span>
+  </div>
+
+  <div id="controls">
+    <label>Gravity <input id="gravity" type="range" min="0.2" max="2" step="0.1" value="1"> <span id="gravityVal">1.0×</span></label>
+    <label>Wind <input id="wind" type="range" min="-300" max="300" step="10" value="0"> <span id="windVal">0</span></label>
+    <button id="pauseBtn">⏸ Pause</button>
+    <button id="slowBtn">🐢 Slow-mo</button>
+    <button id="undoBtn">↩ Undo</button>
+    <button id="clearBtn">🗑 Clear</button>
+    <button id="exampleBtn">💡 See an example</button>
+    <button id="soundBtn">🔊 Sound on</button>
+    <button id="menuBtn">☰ Levels</button>
+  </div>
+
+  <footer>
+    <b>How to play:</b> pick a part, drag it into place — beams and ropes stretch between
+    two points, blocks, wheels, balls and eggs drop where you click. Endpoints weld to
+    anything they touch and bolt to the ground. <b>Space</b> pauses, <b>G</b> toggles the
+    grid, <b>R</b> rotates blocks, <b>Ctrl+Z</b> undoes, <b>Grab</b> lets you drag and fling
+    anything loose — including the wrecking ball.
+  </footer>
+</div>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
