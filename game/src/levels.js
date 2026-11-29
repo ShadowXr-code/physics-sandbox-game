@@ -120,6 +120,11 @@ export function buildLevel(world, levelId) {
     makeBlock(world, 240, 544, 64, 64);
     boltToGround(world);
   }
+  // Pre-settle: run the world briefly so stacks rest exactly instead of
+  // bobbing for the first half-second on screen. Timers read world.time,
+  // so reset it after — the game has not started yet.
+  for (let i = 0; i < 120; i++) world.step(1 / 60, WORLD.gravity, 0, WORLD.breakStrain);
+  world.time = 0;
   return state;
 }
 
@@ -191,15 +196,16 @@ export function buildDemo(world, name) {
   if (name === 'bridge') {
     const state = buildLevel(world, 'bridge');
     // A flat deck across the gap, bolted at both cliffs, with a triangular
-    // truss underneath so the middle cannot sag.
+    // truss underneath so the middle cannot sag. (An arched deck was tried
+    // and made it worse: the ball spent its speed climbing the arch, then
+    // the deck sagged under it anyway and the ball stalled in the bowl.)
     makeBeam(world, 520, 640, 600, 634);
     makeBeam(world, 600, 634, 680, 634);
     makeBeam(world, 680, 634, 760, 640);
     makeBeam(world, 600, 634, 640, 668);
     makeBeam(world, 680, 634, 640, 668);
     boltToGround(world);
-    // Put the ball on the deck, already rolling right fast enough to climb
-    // out of the deck's sag.
+    // Put the ball on the deck, already rolling right.
     state.ball.x = 560; state.ball.y = 610;
     state.ball.px = state.ball.x - 200 * (1 / 60); state.ball.py = state.ball.y;
     return state;

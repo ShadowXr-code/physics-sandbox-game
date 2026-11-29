@@ -143,8 +143,13 @@ export function eraseAt(world, x, y, radius = 22) {
 }
 
 // Drop the dead links/particles and parts that lost all their links.
+// A wheel is its hub: erase the hub and the whole wheel goes, or the
+// rim would hang behind as a ghost ring (its rim links never snap).
 export function sweep(world) {
   world.particles = world.particles.filter((p) => !p.dead);
   world.links = world.links.filter((l) => !l.dead);
-  world.parts = world.parts.filter((part) => part.links.some((l) => !l.dead) || part.pts.some((p) => !p.dead && p.tag !== 'beam'));
+  world.parts = world.parts.filter((part) => {
+    if (part.kind === 'wheel' && part.pts[0]?.dead) return false;
+    return part.links.some((l) => !l.dead) || part.pts.some((p) => !p.dead && p.tag !== 'beam');
+  });
 }

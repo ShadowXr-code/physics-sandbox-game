@@ -62,7 +62,7 @@ export class PhysicsWorld {
     // collision only runs once after — the links drag the resting particles
     // back down each step. Solving and colliding together lets the surface
     // hold the stack up.
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 16; i++) {
       this.solveLinks(breakStrain);
       this.collide();
     }

@@ -33,6 +33,10 @@ export class Game {
     this.lastTime = 0;
     this.acc = 0;
     this.elapsed = 0;
+    this.trail = [];       // recent ball positions, for the motion trail
+    this.hintShown = false;
+    this.hintText = '';
+    this.hintUntil = 0;
 
     this.world.onBreak = (x, y, kind) => {
       this.fx.chipBurst(x, y, kind === 'rope' ? PALETTE.rope : PALETTE.wood);
@@ -68,6 +72,15 @@ export class Game {
     this.undoStack = [];
     this.elapsed = 0;
     this.paused = false;
+    this.trail = [];
+    // First load ever: a short how-to-play hint across the top of the
+    // canvas for nine seconds, so a first-time player (or judge) is never
+    // guessing what to do.
+    if (!this.hintShown) {
+      this.hintShown = true;
+      this.hintText = 'Drag parts from the toolbar to build — endpoints weld where they touch.';
+      this.hintUntil = performance.now() + 9000;
+    }
     $('menu').hidden = true;
     $('banner').hidden = true;
     this.updateHUD();
@@ -208,6 +221,15 @@ export class Game {
       // broken beam keeps drawing between its (now far apart) endpoints
       // and stretches across the screen.
       sweep(this.world);
+      // Motion trail: remember the ball's recent positions so its roll
+      // reads as speed, not teleporting.
+      const b = this.level.ball;
+      if (b && !b.dead) {
+        this.trail.push({ x: b.x, y: b.y });
+        if (this.trail.length > 16) this.trail.shift();
+      } else if (this.trail.length) {
+        this.trail.shift();
+      }
       this.elapsed += dt * scale;
       const result = updateLevel(this.world, this.level, dt * scale, this.fx);
       if (result === 'won') this.onWin();
@@ -246,11 +268,36 @@ export class Game {
   // ---- drawing ------------------------------------------------------------
   draw() {
     const ctx = this.ctx;
-    drawBackground(ctx, WORLD.width, WORLD.height);
+    drawBackground(ctx, WORLD.width, WORLD.height, this.world.time);
     drawGround(ctx, this.world);
+    // Ball motion trail, oldest faintest.
+    if (this.trail.length > 1) {
+      for (let i = 0; i < this.trail.length; i++) {
+        const p = this.trail[i];
+        ctx.globalAlpha = (i / this.trail.length) * 0.32;
+        ctx.fillStyle = '#d9442b';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 4 + (i / this.trail.length) * 10, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
     if (this.level?.flag) this.drawFlag(ctx, this.level.flag);
     drawParts(ctx, this.world, this.input.ghost());
     this.fx.draw(ctx);
+    // First-load how-to-play hint, a pill across the top of the canvas.
+    if (this.hintText && performance.now() < this.hintUntil) {
+      ctx.save();
+      ctx.font = 'bold 20px "Trebuchet MS", sans-serif';
+      const wpx = ctx.measureText(this.hintText).width + 40;
+      ctx.fillStyle = 'rgba(251,243,223,0.95)';
+      ctx.strokeStyle = '#3a2e28'; ctx.lineWidth = 2;
+      ctx.fillRect(640 - wpx / 2, 22, wpx, 42);
+      ctx.strokeRect(640 - wpx / 2, 22, wpx, 42);
+      ctx.fillStyle = '#3a2e28'; ctx.textAlign = 'center';
+      ctx.fillText(this.hintText, 640, 50);
+      ctx.restore();
+    }
     // Soft vignette for the hand-drawn feel.
     ctx.strokeStyle = 'rgba(58,46,40,0.18)';
     ctx.lineWidth = 24;

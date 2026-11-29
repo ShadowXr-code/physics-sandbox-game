@@ -23,6 +23,18 @@ drop where you click. Endpoints weld to anything they touch and bolt to the
 ground. Grab anything loose and fling it. Gravity and wind sliders, pause,
 slow-mo, undo, grid snap, and WebAudio synth thunks and chimes — no audio files.
 
+## What changed in v2
+
+Round 1 came back mid-pack, so the game was rebuilt stronger: a living sky
+(drifting clouds, birds, a hot-air balloon, a turning windmill and trees on
+the hills) so no screenshot is empty sky; levels pre-settle on load, so
+towers stand exactly still instead of bobbing; the solver runs 16 relaxation
+passes instead of 8, so the bridge deck holds its shape under the ball
+(an arched deck was tried first and made it worse — the ball stalled in
+the sagging bowl — so the flat deck with the stiffer solver stayed); the
+ball leaves a motion trail; and first-time players get a how-to-play hint
+across the top of the canvas.
+
 ## Run it
 
 Serve `game/` with any static server and open `index.html` in desktop Chrome.

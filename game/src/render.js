@@ -3,23 +3,68 @@
 // so a screenshot reads as a built scene, not a physics debug view.
 import { PALETTE, WORLD } from './config.js';
 
-export function drawBackground(ctx, w, h) {
+// A living sky: the sun, drifting clouds, birds, a balloon and a windmill
+// all move with world time t (seconds), so the scene is never a still
+// postcard — even the top of the canvas has something in it.
+export function drawBackground(ctx, w, h, t = 0) {
   const sky = ctx.createLinearGradient(0, 0, 0, h);
   sky.addColorStop(0, PALETTE.skyTop);
   sky.addColorStop(1, PALETTE.skyBottom);
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, w, h);
 
-  // Sun with a hand-drawn wobble ring.
+  // Sun with slow-turning rays and a hand-drawn wobble ring.
+  ctx.save();
+  ctx.translate(1080, 90);
+  ctx.strokeStyle = 'rgba(242,193,78,0.45)';
+  ctx.lineWidth = 5;
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2 + t * 0.05;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a) * 58, Math.sin(a) * 58);
+    ctx.lineTo(Math.cos(a) * 76, Math.sin(a) * 76);
+    ctx.stroke();
+  }
+  ctx.restore();
   ctx.fillStyle = '#f2c14e';
   ctx.beginPath(); ctx.arc(1080, 90, 44, 0, Math.PI * 2); ctx.fill();
   ctx.strokeStyle = '#e8b23a'; ctx.lineWidth = 3;
   ctx.beginPath(); ctx.arc(1080, 90, 54, 0.4, 2.2); ctx.stroke();
   ctx.beginPath(); ctx.arc(1080, 90, 54, 2.8, 4.6); ctx.stroke();
 
-  // Drifting clouds.
+  // Drifting clouds: six of them, wrapping around the sky.
   ctx.fillStyle = 'rgba(255,255,255,0.85)';
-  cloud(ctx, 220, 110, 1); cloud(ctx, 620, 70, 0.7); cloud(ctx, 900, 170, 0.85);
+  const clouds = [
+    { x: 220, y: 110, s: 1.0, v: 9 }, { x: 620, y: 70, s: 0.7, v: 13 },
+    { x: 900, y: 170, s: 0.85, v: 7 }, { x: 80, y: 240, s: 0.6, v: 11 },
+    { x: 480, y: 200, s: 0.75, v: 8 }, { x: 1120, y: 260, s: 0.65, v: 10 },
+  ];
+  for (const c of clouds) {
+    const x = ((c.x + t * c.v) % 1500) - 110;
+    cloud(ctx, x, c.y, c.s);
+  }
+
+  // Hot-air balloon, bobbing as it drifts across the upper sky.
+  const bx = 190 + t * 6 % 900, by = 210 + Math.sin(t * 0.25) * 14;
+  drawBalloon(ctx, bx, by, t);
+
+  // Birds: three of them crossing at different heights and speeds.
+  const birds = [
+    { x: 300, y: 150, v: 26, p: 0 }, { x: 700, y: 120, v: 34, p: 2 },
+    { x: 150, y: 300, v: 22, p: 4 },
+  ];
+  ctx.strokeStyle = '#3a2e28'; ctx.lineWidth = 2.5; ctx.lineCap = 'round';
+  for (const b of birds) {
+    const x = ((b.x + t * b.v) % 1450) - 80;
+    const y = b.y + Math.sin(t * 0.7 + b.p) * 9;
+    const flap = Math.sin(t * 6 + b.p) * 6;
+    ctx.beginPath();
+    ctx.moveTo(x - 12, y);
+    ctx.quadraticCurveTo(x - 5, y - 6 - flap, x, y);
+    ctx.quadraticCurveTo(x + 5, y - 6 - flap, x + 12, y);
+    ctx.stroke();
+  }
 
   // Far and near hills.
   ctx.fillStyle = PALETTE.hillFar;
@@ -28,11 +73,91 @@ export function drawBackground(ctx, w, h) {
   ctx.quadraticCurveTo(760, 600, 1080, 520);
   ctx.quadraticCurveTo(1220, 490, 1280, 540);
   ctx.lineTo(1280, 720); ctx.lineTo(0, 720); ctx.fill();
+
+  // Windmill on the far hill, blades turning.
+  drawWindmill(ctx, 1020, 512, t);
+
   ctx.fillStyle = PALETTE.hillNear;
   ctx.beginPath(); ctx.moveTo(0, 610);
   ctx.quadraticCurveTo(300, 560, 640, 605);
   ctx.quadraticCurveTo(980, 645, 1280, 590);
   ctx.lineTo(1280, 720); ctx.lineTo(0, 720); ctx.fill();
+
+  // Round-top trees standing on the near hill, plus a few wildflowers.
+  const trees = [
+    { x: 90, y: 606, s: 1.1 }, { x: 265, y: 588, s: 0.9 }, { x: 470, y: 600, s: 1.25 },
+    { x: 760, y: 612, s: 1.0 }, { x: 1180, y: 596, s: 1.15 },
+  ];
+  for (const tr of trees) drawTree(ctx, tr.x, tr.y, tr.s);
+  ctx.fillStyle = '#e86a8a';
+  for (const [fx, fy] of [[150, 622], [340, 600], [560, 616], [880, 624], [1090, 606]]) {
+    ctx.beginPath(); ctx.arc(fx, fy, 3.2, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(fx + 8, fy + 3, 3.2, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.fillStyle = '#f2c14e';
+  for (const [fx, fy] of [[210, 626], [420, 604], [700, 620], [980, 612]]) {
+    ctx.beginPath(); ctx.arc(fx, fy, 3.2, 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+function drawBalloon(ctx, x, y, t) {
+  ctx.save();
+  ctx.translate(x, y);
+  // Envelope: red with cream stripes.
+  ctx.fillStyle = '#d9442b';
+  ctx.beginPath(); ctx.ellipse(0, 0, 30, 36, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#fbf3df';
+  ctx.beginPath(); ctx.ellipse(0, 0, 12, 36, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#8f2418'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.ellipse(0, 0, 30, 36, 0, 0, Math.PI * 2); ctx.stroke();
+  // Ropes + basket.
+  ctx.strokeStyle = '#3a2e28'; ctx.lineWidth = 1.6;
+  ctx.beginPath(); ctx.moveTo(-18, 28); ctx.lineTo(-10, 48); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(18, 28); ctx.lineTo(10, 48); ctx.stroke();
+  ctx.fillStyle = '#b07d4a';
+  ctx.fillRect(-11, 48, 22, 15);
+  ctx.strokeStyle = '#8a5f33'; ctx.lineWidth = 1.5;
+  ctx.strokeRect(-11, 48, 22, 15);
+  ctx.restore();
+}
+
+function drawWindmill(ctx, x, y, t) {
+  ctx.save();
+  ctx.translate(x, y);
+  // Tower.
+  ctx.fillStyle = '#fbf3df';
+  ctx.beginPath();
+  ctx.moveTo(-14, 0); ctx.lineTo(-8, -58); ctx.lineTo(8, -58); ctx.lineTo(14, 0);
+  ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = '#3a2e28'; ctx.lineWidth = 2; ctx.stroke();
+  // Blades, turning.
+  ctx.translate(0, -58);
+  ctx.rotate(t * 0.8);
+  ctx.fillStyle = '#d9442b';
+  for (let i = 0; i < 4; i++) {
+    ctx.rotate(Math.PI / 2);
+    ctx.beginPath();
+    ctx.moveTo(0, 0); ctx.lineTo(5, -12); ctx.lineTo(5, -40); ctx.lineTo(-2, -40); ctx.lineTo(-2, -12);
+    ctx.closePath(); ctx.fill();
+  }
+  ctx.fillStyle = '#3a2e28';
+  ctx.beginPath(); ctx.arc(0, 0, 5, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
+function drawTree(ctx, x, y, s) {
+  ctx.save();
+  ctx.translate(x, y); ctx.scale(s, s);
+  ctx.fillStyle = '#6b4a2a';
+  ctx.fillRect(-4, -6, 8, 26);
+  ctx.fillStyle = '#5d8a3c';
+  ctx.beginPath(); ctx.arc(0, -22, 20, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(-14, -10, 14, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(14, -10, 14, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#6f9e4f';
+  ctx.beginPath(); ctx.arc(-6, -28, 12, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(8, -18, 10, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
 }
 
 function cloud(ctx, x, y, s) {
