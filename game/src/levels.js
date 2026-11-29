@@ -16,18 +16,43 @@ function walls(world) {
 }
 
 // A beam endpoint resting on a static segment is bolted to the earth: pin
-// it, so bridges can anchor to cliffs and platforms.
+// it (and zero its inverse mass, so the constraint solver cannot drag it),
+// so bridges can anchor to cliffs and platforms. Blocks only rest on
+// surfaces — they are never bolted, so a tower can still be knocked over.
 export function boltToGround(world) {
   for (const p of world.particles) {
-    if (p.dead || p.pinned || p.tag === 'ball' || p.tag === 'egg' || p.tag === 'wrecker') continue;
+    if (p.dead || p.pinned || p.tag !== 'beam') continue;
     for (const s of world.segments) {
       const dx = s.x2 - s.x1, dy = s.y2 - s.y1;
       const len2 = dx * dx + dy * dy || 1;
       let t = ((p.x - s.x1) * dx + (p.y - s.y1) * dy) / len2;
       t = Math.max(0, Math.min(1, t));
       const cx = s.x1 + dx * t, cy = s.y1 + dy * t;
-      if (Math.hypot(p.x - cx, p.y - cy) < 10) { p.pinned = true; break; }
+      if (Math.hypot(p.x - cx, p.y - cy) < 10) {
+        p.pinned = true;
+        p.invMass = 0;
+        p.px = p.x; p.py = p.y;
+        break;
+      }
     }
+  }
+}
+
+// Fling a particle up to speed over several frames instead of in one jump:
+// a single-frame velocity set stretches a rope link past its breaking
+// strain and snaps it. The game loop applies pending flings before stepping.
+export function fling(particle, vx, vy, frames = 10) {
+  particle._fling = { vx, vy, left: frames, total: frames };
+}
+
+export function applyFlings(world, dt) {
+  for (const p of world.particles) {
+    const f = p._fling;
+    if (!f || p.dead) continue;
+    p.px -= (f.vx / f.total) * dt;
+    p.py -= (f.vy / f.total) * dt;
+    f.left--;
+    if (f.left <= 0) delete p._fling;
   }
 }
 
@@ -38,7 +63,7 @@ export function buildLevel(world, levelId) {
     id: levelId, used: 0, won: false, lost: false, stars: 0,
     ball: null, egg: null, flag: null, towerBlocks: null,
     wrecker: null, swings: 0, swingTimer: 0, swingsDone: false,
-    ballStart: null, message: '',
+    ballStart: null, message: '', throws: 0, throwTimer: 0,
   };
 
   if (levelId === 'bridge') {
@@ -49,9 +74,12 @@ export function buildLevel(world, levelId) {
     const ballPart = makeBall(world, 130, 600);
     state.ball = ballPart.pts[0];
     state.flag = { x: 1010, y: 596, r: 44 };
-    // A couple of starter crates on the left cliff, to hint at building.
-    makeBlock(world, 300, 608, 64, 64);
-    makeBlock(world, 380, 608, 64, 64);
+    // A couple of starter crates stacked at the far left, to hint at
+    // building. They sit behind the ball's runway (the ball rolls right
+    // from x=130), so they never block the roll — crates in the runway
+    // used to stop the ball dead and make the level unwinnable.
+    makeBlock(world, 70, 608, 64, 64);
+    makeBlock(world, 70, 544, 64, 64);
     boltToGround(world);
   } else if (levelId === 'tower') {
     ground(world, 0, WORLD.width);
@@ -67,17 +95,21 @@ export function buildLevel(world, levelId) {
         state.towerBlocks.push({ part, cx, cy });
       }
     }
-    state.wrecker = makeWrecker(world, 300, 110, 300, 330);
+    state.wrecker = makeWrecker(world, 700, 60, 700, 560);
     boltToGround(world);
   } else if (levelId === 'egg') {
     ground(world, 0, WORLD.width);
-    // The egg on a little pedestal; the crane hangs over it from the right.
-    world.addSegment(610, 606, 670, 606);
-    world.addSegment(616, 606, 616, WORLD.groundY);
-    world.addSegment(664, 606, 664, WORLD.groundY);
-    const eggPart = makeEgg(world, 640, 588);
+    // The egg on a little pedestal; the crane hangs over it from the right,
+    // close enough that a swing sweeps through the pedestal. The crane
+    // anchor sits at (760,70) with a 537px rope, so the ball's arc passes
+    // right through the egg at (640,594) — the threat is real: with no
+    // shelter at all, the ball smashes the egg on the first swing.
+    world.addSegment(570, 606, 710, 606);
+    world.addSegment(574, 606, 574, WORLD.groundY);
+    world.addSegment(706, 606, 706, WORLD.groundY);
+    const eggPart = makeEgg(world, 640, 594);
     state.egg = eggPart.pts[0];
-    state.wrecker = makeWrecker(world, 1060, 90, 1060, 330);
+    state.wrecker = makeWrecker(world, 760, 70, 760, 607);
     state.swingTimer = 3.5;
     boltToGround(world);
   } else {
@@ -121,19 +153,24 @@ export function updateLevel(world, state, dt, fx) {
       state.won = true;
       return 'won';
     }
+    // Three swings only: once the third is spent, the tower gets a few
+    // seconds to settle, then the level is lost.
+    if ((state.throws ?? 0) >= 3) {
+      state.throwTimer = (state.throwTimer ?? 0) + dt;
+      if (state.throwTimer > 4) { state.lost = true; return 'lost'; }
+    }
   } else if (state.id === 'egg') {
     const w = state.wrecker;
     if (w && !state.swingsDone) {
       state.swingTimer -= dt;
       if (state.swingTimer <= 0 && state.swings < 3) {
-        // Shove the ball toward the egg: set its previous position so its
-        // velocity points at the pedestal.
+        // Shove the ball toward the egg over several frames, so the rope
+        // takes the load gradually instead of snapping.
         const ball = w.ball;
         const dx = 640 - ball.x, dy = 560 - ball.y;
         const d = Math.hypot(dx, dy) || 1;
         const speed = 420;
-        ball.px = ball.x - (dx / d) * speed * (1 / 60);
-        ball.py = ball.y - (dy / d) * speed * (1 / 60);
+        fling(ball, (dx / d) * speed, (dy / d) * speed, 12);
         state.swings++;
         state.swingTimer = 3.5;
         fx.floatText(ball.x, ball.y - 50, 'Swing ' + state.swings + '!', '#d9442b');
@@ -153,36 +190,47 @@ export function updateLevel(world, state, dt, fx) {
 export function buildDemo(world, name) {
   if (name === 'bridge') {
     const state = buildLevel(world, 'bridge');
-    // A flat deck across the gap, bolted at both cliffs, with a brace.
+    // A flat deck across the gap, bolted at both cliffs, with a triangular
+    // truss underneath so the middle cannot sag.
     makeBeam(world, 520, 640, 600, 634);
     makeBeam(world, 600, 634, 680, 634);
     makeBeam(world, 680, 634, 760, 640);
-    makeBeam(world, 560, 638, 640, 668);
-    makeBeam(world, 640, 668, 720, 638);
+    makeBeam(world, 600, 634, 640, 668);
+    makeBeam(world, 680, 634, 640, 668);
     boltToGround(world);
-    // Put the ball on the deck, already rolling right.
+    // Put the ball on the deck, already rolling right fast enough to climb
+    // out of the deck's sag.
     state.ball.x = 560; state.ball.y = 610;
-    state.ball.px = state.ball.x - 90 * (1 / 60); state.ball.py = state.ball.y;
+    state.ball.px = state.ball.x - 200 * (1 / 60); state.ball.py = state.ball.y;
     return state;
   }
   if (name === 'tower') {
     const state = buildLevel(world, 'tower');
-    // Pull the wrecking ball back and let it fly at the tower.
-    const ball = state.wrecker.ball;
-    ball.x = 560; ball.y = 260;
-    ball.px = ball.x; ball.py = ball.y;
-    // Give it a push toward the tower.
-    ball.px = ball.x - 260 * (1 / 60);
+    // Swing the wrecking ball at the tower from its natural hang, ramping
+    // the push up over frames so the rope holds.
+    fling(state.wrecker.ball, 520, 0, 12);
+    state.throws = 1;
     return state;
   }
   if (name === 'egg') {
     const state = buildLevel(world, 'egg');
-    // An A-frame shelter over the egg, with a roof crate.
-    makeBeam(world, 596, 606, 640, 540);
-    makeBeam(world, 684, 606, 640, 540);
-    makeBeam(world, 600, 606, 640, 580);
-    makeBeam(world, 680, 606, 640, 580);
-    makeBlock(world, 640, 524, 72, 40);
+    // A little house over the egg: two wall blocks standing on the
+    // pedestal, a roof beam welded across their tops — and, standing on
+    // the ground beside it and touching nothing else, an A-frame shield
+    // whose slope sends the wrecking ball up and over the roof. (A shield
+    // welded to the house would jack it apart as it settles; kept separate,
+    // both stand on their own.) The walls sit 44px apart inside, so the
+    // egg has real clearance, and every part is placed at its rest height
+    // (walls' bottoms at y=600, the pedestal's rest line) so nothing
+    // bounces on load. The shield stands just right of the house, in the
+    // ball's path, with a centre post under its apex so the hit cannot
+    // launch the apex.
+    makeBlock(world, 598, 568, 40, 64);
+    makeBlock(world, 682, 568, 40, 64);
+    makeBeam(world, 578, 536, 702, 536);
+    makeBeam(world, 748, 640, 730, 560);
+    makeBeam(world, 730, 560, 712, 640);
+    makeBeam(world, 730, 560, 730, 640);
     boltToGround(world);
     // Swing the ball in now so the screenshot catches the impact.
     state.swingTimer = 0.4;
@@ -193,18 +241,23 @@ export function buildDemo(world, name) {
   makeBeam(world, 520, 640, 600, 634);
   makeBeam(world, 600, 634, 680, 634);
   makeBeam(world, 680, 634, 760, 640);
+  makeBeam(world, 600, 634, 640, 668);
+  makeBeam(world, 680, 634, 640, 668);
   boltToGround(world);
   state.ball.x = 620; state.ball.y = 606;
-  state.ball.px = state.ball.x - 110 * (1 / 60); state.ball.py = state.ball.y;
-  // A wobbling tower on the right cliff, mid-topple.
-  const t1 = makeBlock(world, 900, 608, 64, 64);
-  const t2 = makeBlock(world, 900, 544, 64, 64);
-  const t3 = makeBlock(world, 900, 480, 64, 64);
+  state.ball.px = state.ball.x - 200 * (1 / 60); state.ball.py = state.ball.y;
+  // A wobbling tower on the right cliff, past the flag, mid-topple.
+  const t1 = makeBlock(world, 1050, 608, 64, 64);
+  const t2 = makeBlock(world, 1050, 544, 64, 64);
+  const t3 = makeBlock(world, 1050, 480, 64, 64);
   for (const p of t3.pts) { p.px = p.x - 60 * (1 / 60); }
   for (const p of t2.pts) { p.px = p.x - 30 * (1 / 60); }
-  // A wheel cart waiting on the left cliff.
-  makeWheel(world, 300, 612, 26);
-  makeWheel(world, 380, 612, 26);
+  // A wheel cart rolling along the left cliff.
+  const w1 = makeWheel(world, 300, 612, 26);
+  const w2 = makeWheel(world, 380, 612, 26);
   makeBeam(world, 300, 612, 380, 612);
+  for (const w of [w1, w2]) {
+    for (const p of w.pts) { p.px = p.x - 60 * (1 / 60); }
+  }
   return state;
 }

@@ -34,6 +34,11 @@ export class PhysicsWorld {
 
   addSegment(x1, y1, x2, y2) {
     const s = { x1, y1, x2, y2 };
+    // A mostly-horizontal segment is one-sided: things rest on its top and
+    // never pass through it. Its solid normal points up. A vertical segment
+    // (a wall) is two-sided and has no solid normal.
+    s.oneSided = Math.abs(x2 - x1) >= Math.abs(y2 - y1);
+    s.nx = 0; s.ny = -1;
     this.segments.push(s);
     return s;
   }
@@ -52,8 +57,15 @@ export class PhysicsWorld {
       p.x += vx + gx * dt2;
       p.y += vy + gy * dt2;
     }
-    for (let i = 0; i < 4; i++) this.solveLinks(breakStrain);
-    this.collide();
+    // Interleave constraint solving with collision: a heavy stack resting
+    // on a surface sinks through it if the links are solved first and the
+    // collision only runs once after — the links drag the resting particles
+    // back down each step. Solving and colliding together lets the surface
+    // hold the stack up.
+    for (let i = 0; i < 8; i++) {
+      this.solveLinks(breakStrain);
+      this.collide();
+    }
   }
 
   solveLinks(breakStrain) {
@@ -104,6 +116,10 @@ export class PhysicsWorld {
         const aw = (a.invMass / w) * push, bw = (b.invMass / w) * push;
         a.x -= dx * aw; a.y -= dy * aw;
         b.x += dx * bw; b.y += dy * bw;
+        // Move the previous positions by the same push, so separating two
+        // resting bodies does not invent velocity (and launch them apart).
+        a.px -= dx * aw; a.py -= dy * aw;
+        b.px += dx * bw; b.py += dy * bw;
         this.reportImpact(a, b, Math.abs(dx * push) + Math.abs(dy * push));
       }
     }
@@ -125,13 +141,29 @@ export class PhysicsWorld {
     let t = ((p.x - s.x1) * dx + (p.y - s.y1) * dy) / len2;
     t = Math.max(0, Math.min(1, t));
     const cx = s.x1 + dx * t, cy = s.y1 + dy * t;
-    let nx = p.x - cx, ny = p.y - cy;
-    const d = Math.hypot(nx, ny);
+    const rx = p.x - cx, ry = p.y - cy;
+    const d = Math.hypot(rx, ry);
     if (d >= p.r) return;
-    if (d < 0.0001) { nx = 0; ny = -1; }
-    else { nx /= d; ny /= d; }
-    const push = p.r - d;
+    let nx, ny, push;
+    if (s.oneSided) {
+      // Push along the solid (upper) side, never through the surface: a
+      // particle that starts exactly on the line, or slips under it, is
+      // pushed back up instead of down through it.
+      if (d < 0.0001) { nx = s.nx; ny = s.ny; push = p.r; }
+      else {
+        const side = rx * s.nx + ry * s.ny;
+        if (side >= 0) { nx = rx / d; ny = ry / d; push = p.r - d; }
+        else { nx = -rx / d; ny = -ry / d; push = p.r + d; }
+      }
+    } else {
+      if (d < 0.0001) { nx = 1; ny = 0; push = p.r; }
+      else { nx = rx / d; ny = ry / d; push = p.r - d; }
+    }
     p.x += nx * push; p.y += ny * push;
+    // Move the previous position by the same push, so the correction does
+    // not invent velocity: without this, every contact adds the push as
+    // upward speed and a resting stack launches itself into the air.
+    p.px += nx * push; p.py += ny * push;
     // Kill the velocity into the surface, keep the slide (restitution 0.15).
     const vx = p.x - p.px, vy = p.y - p.py;
     const vn = vx * nx + vy * ny;
@@ -153,10 +185,22 @@ export class PhysicsWorld {
     const d = Math.hypot(nx, ny);
     const min = p.r + 3;
     if (d >= min) return;
+    // Same one-sided rule as segments: a ball that slips under a beam is
+    // pushed back to the side it came from, never through it.
+    const cross = (x, y) => (x - ax) * dy - (y - ay) * dx;
+    const prevSide = cross(p.px, p.py);
+    const curSide = cross(p.x, p.y);
+    let push = min - d;
     if (d < 0.0001) { nx = 0; ny = -1; }
-    else { nx /= d; ny /= d; }
-    const push = min - d;
+    else {
+      nx /= d; ny /= d;
+      if (prevSide !== 0 && curSide !== 0 && Math.sign(prevSide) !== Math.sign(curSide)) {
+        nx = -nx; ny = -ny;
+        push = d + min;
+      }
+    }
     p.x += nx * push; p.y += ny * push;
+    p.px += nx * push; p.py += ny * push;
     const vx = p.x - p.px, vy = p.y - p.py;
     const vn = vx * nx + vy * ny;
     if (vn < 0) {

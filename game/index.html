@@ -62,6 +62,9 @@
     align-items: center; justify-content: center; gap: 14px;
     background: rgba(247, 234, 208, 0.94); z-index: 5; text-align: center; padding: 20px;
   }
+  /* The hidden attribute must win over .overlay's display:flex, or the
+     menu and banner would cover the game forever. */
+  .overlay[hidden] { display: none; }
   .overlay h2 { font-size: 40px; }
   .overlay h2 span { color: #d9442b; }
   .overlay p { max-width: 560px; font-size: 16px; line-height: 1.5; color: #6b5844; }
@@ -75,8 +78,19 @@
   .card h3 { font-size: 18px; margin-bottom: 6px; }
   .card p { font-size: 13px; color: #6b5844; line-height: 1.45; }
   .card .tag { display: inline-block; margin-top: 8px; font-size: 12px; font-weight: bold; color: #d9442b; }
-  #banner[data-kind="win"] { background: rgba(232, 245, 220, 0.96); }
-  #banner[data-kind="lose"] { background: rgba(248, 224, 214, 0.96); }
+  #banner[data-kind="win"] { background: rgba(232, 245, 220, 0.97); }
+  #banner[data-kind="lose"] { background: rgba(248, 224, 214, 0.97); }
+  /* The win/lose banner is a small card in the middle of the stage, not a
+     full-screen cover, so the game stays visible behind it. */
+  #banner {
+    inset: auto;
+    top: 50%; left: 50%; transform: translate(-50%, -50%);
+    width: min(560px, 86%);
+    border: 3px solid #3a2e28; border-radius: 14px;
+    box-shadow: 4px 4px 0 #3a2e28;
+    padding: 24px 20px;
+    background: rgba(251, 243, 223, 0.97);
+  }
   #bannerTitle { font-size: 36px; }
   #bannerSub { max-width: 520px; }
   .row { display: flex; gap: 10px; }
@@ -159,6 +173,7 @@
     <label>Gravity <input id="gravity" type="range" min="0.2" max="2" step="0.1" value="1"> <span id="gravityVal">1.0×</span></label>
     <label>Wind <input id="wind" type="range" min="-300" max="300" step="10" value="0"> <span id="windVal">0</span></label>
     <button id="pauseBtn">⏸ Pause</button>
+    <button id="launchBtn" hidden>▶ Roll the ball</button>
     <button id="slowBtn">🐢 Slow-mo</button>
     <button id="undoBtn">↩ Undo</button>
     <button id="clearBtn">🗑 Clear</button>

@@ -74,7 +74,13 @@ export class Input {
     if (!this.dragging) return;
     this.dragging = false;
     const p = this.toWorld(e);
-    if (this.grabbed) { this.grabbed = null; this.dragStart = null; return; }
+    if (this.grabbed) {
+      const speed = Math.hypot(this.grabbed.x - this.grabbed.px, this.grabbed.y - this.grabbed.py) * 60;
+      const g = this.grabbed;
+      this.grabbed = null; this.dragStart = null;
+      this.game.onReleaseGrab(g, speed);
+      return;
+    }
     const tool = this.game.tool;
     const start = this.dragStart;
     this.dragStart = null;

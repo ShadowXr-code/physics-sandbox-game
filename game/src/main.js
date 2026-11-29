@@ -5,7 +5,7 @@
 import { WORLD, PALETTE, PARTS, LEVELS, STARS } from './config.js';
 import { PhysicsWorld } from './physics.js';
 import { makeBeam, makeBlock, makeWheel, makeRope, makeBall, makeEgg, eraseAt, sweep } from './parts.js';
-import { buildLevel, updateLevel, buildDemo, boltToGround } from './levels.js';
+import { buildLevel, updateLevel, buildDemo, boltToGround, applyFlings, fling } from './levels.js';
 import { drawBackground, drawGround, drawParts } from './render.js';
 import { Effects } from './effects.js';
 import { SoundBank } from './audio.js';
@@ -135,6 +135,25 @@ export class Game {
     if (this.level) this.loadLevel(this.level.id);
   }
 
+  // A released grab counts as a swing in the tower level: three only.
+  onReleaseGrab(p, speed) {
+    if (this.mode !== 'play' || !this.level) return;
+    if (this.level.id === 'tower' && p.tag === 'wrecker' && speed > 150) {
+      this.level.throws++;
+      this.updateHUD();
+    }
+  }
+
+  // Bridge level: put the ball back at the start and roll it at the gap.
+  launchBall() {
+    if (!this.level || this.level.id !== 'bridge' || !this.level.ball) return;
+    const b = this.level.ball;
+    b.x = this.level.ballStart.x; b.y = this.level.ballStart.y;
+    b.px = b.x; b.py = b.y;
+    fling(b, 220, 0, 6);
+    this.sound.thunk(0.3);
+  }
+
   // ---- controls ----------------------------------------------------------
   setTool(tool) {
     this.tool = tool;
@@ -160,6 +179,7 @@ export class Game {
     }
     const stars = this.level?.stars ?? 0;
     $('stars').textContent = stars > 0 ? '★'.repeat(stars) + '☆'.repeat(3 - stars) : '☆☆☆';
+    $('launchBtn').hidden = this.level?.id !== 'bridge';
   }
 
   showBanner(kind, title, sub) {
@@ -179,17 +199,24 @@ export class Game {
       this.acc += dt * scale;
       let n = 0;
       while (this.acc >= 1 / 60 && n < 3) {
+        applyFlings(this.world, 1 / 60);
         this.world.step(1 / 60, WORLD.gravity * this.gravityMul, this.wind, WORLD.breakStrain);
         this.acc -= 1 / 60;
         n++;
       }
+      // Drop parts whose links snapped, every frame: without this, a
+      // broken beam keeps drawing between its (now far apart) endpoints
+      // and stretches across the screen.
+      sweep(this.world);
       this.elapsed += dt * scale;
       const result = updateLevel(this.world, this.level, dt * scale, this.fx);
       if (result === 'won') this.onWin();
       else if (result === 'lost') this.onLose();
       $('timer').textContent = this.level.id === 'egg'
         ? `Swings: ${this.level.swings} / 3`
-        : `Time: ${this.elapsed.toFixed(1)}s`;
+        : this.level.id === 'tower'
+          ? `Swings: ${this.level.throws} / 3`
+          : `Time: ${this.elapsed.toFixed(1)}s`;
     }
     this.fx.update(dt);
     this.draw();
@@ -197,7 +224,9 @@ export class Game {
 
   onWin() {
     const level = LEVELS.find((l) => l.id === this.level.id);
-    const stars = STARS[this.level.id](this.level.used, level.par);
+    // Tower stars count swings, everything else counts parts used.
+    const metric = this.level.id === 'tower' ? this.level.throws : this.level.used;
+    const stars = STARS[this.level.id](metric, level.par);
     this.level.stars = stars;
     this.updateHUD();
     this.sound.chime();
@@ -207,7 +236,11 @@ export class Game {
 
   onLose() {
     this.sound.sad();
-    this.showBanner('lose', 'The egg cracked!', 'The shelter was not enough. Rebuild it stronger and try again.');
+    if (this.level.id === 'tower') {
+      this.showBanner('lose', 'Out of swings!', 'The tower still stands. Three swings is all you get — drag the ball further back next time.');
+    } else {
+      this.showBanner('lose', 'The egg cracked!', 'The shelter was not enough. Rebuild it stronger and try again.');
+    }
   }
 
   // ---- drawing ------------------------------------------------------------
@@ -251,6 +284,7 @@ export class Game {
       b.addEventListener('click', () => this.loadLevel(b.dataset.level));
     });
     $('pauseBtn').addEventListener('click', () => this.togglePause());
+    $('launchBtn').addEventListener('click', () => this.launchBall());
     $('slowBtn').addEventListener('click', () => this.toggleSlow());
     $('gridBtn').addEventListener('click', () => this.toggleGrid());
     $('undoBtn').addEventListener('click', () => this.undo());

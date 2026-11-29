@@ -109,6 +109,15 @@ function drawBeam(ctx, part) {
 function drawBlock(ctx, part) {
   const pts = part.pts.filter((p) => !p.dead);
   if (pts.length < 3) return;
+  // A crate whose links snapped has torn apart: its corners are flung
+  // wide, and drawing the quad would stretch a giant beam across the
+  // screen. A shattered crate simply is not drawn (its particles are
+  // swept away with it); the collapse reads as debris, not a glitch.
+  const span = Math.max(
+    Math.hypot(pts[0].x - pts[2].x, pts[0].y - pts[2].y),
+    Math.hypot(pts[1].x - pts[3].x, pts[1].y - pts[3].y),
+  );
+  if (span > 150) return;
   ctx.beginPath();
   ctx.moveTo(pts[0].x, pts[0].y);
   for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);

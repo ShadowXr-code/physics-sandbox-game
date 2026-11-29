@@ -70,7 +70,11 @@ export function makeWheel(world, cx, cy, r = 26) {
 // anchor welds to whatever is there, or pins to the sky if there is nothing.
 export function makeRope(world, x1, y1, x2, y2) {
   const dist = Math.hypot(x2 - x1, y2 - y1);
-  const n = Math.max(2, Math.round(dist / 14));
+  // Coarse spacing: a long chain of tiny links cannot pass the solver's
+  // corrections from end to end in one step, so it stretches and whips
+  // into a tangle when the load swings. ~26px links stay taut and read
+  // as a rope.
+  const n = Math.max(2, Math.round(dist / 26));
   const anchor = weldPoint(world, x1, y1) ?? world.addParticle(x1, y1, 4, 1, true, 'rope');
   const pts = [anchor];
   for (let i = 1; i <= n; i++) {
@@ -80,7 +84,10 @@ export function makeRope(world, x1, y1, x2, y2) {
   }
   const links = [];
   for (let i = 0; i < pts.length - 1; i++) {
-    links.push(world.addLink(pts[i], pts[i + 1], { stiff: 0.9, breakable: true, kind: 'rope' }));
+    // Rope never snaps: it is the player's tool for hanging and swinging,
+    // while wood is the part that breaks. A snapping crane rope only
+    // frustrates; a snapping beam is the game.
+    links.push(world.addLink(pts[i], pts[i + 1], { stiff: 0.9, breakable: false, kind: 'rope' }));
   }
   const part = { kind: 'rope', pts, links, meta: {} };
   world.parts.push(part);
@@ -109,11 +116,14 @@ export function makeEgg(world, x, y, r = 12) {
 // Drag its ball back and let go — the swing does the rest.
 export function makeWrecker(world, anchorX, anchorY, ballX, ballY) {
   const anchor = world.addParticle(anchorX, anchorY, 4, 1, true, 'crane');
-  const rope = makeRope(world, anchorX, anchorY, ballX, ballY);
   const ball = world.addParticle(ballX, ballY, 26, 9, false, 'wrecker');
   ball.rolls = true;
-  const end = rope.pts[rope.pts.length - 1];
-  world.addLink(end, ball, { stiff: 1, breakable: false, kind: 'rope' });
+  // One stiff link, anchor to ball: the crane rope is a pendulum, not a
+  // chain. A chain of many small links cannot pass the solver's
+  // corrections end to end in one step, so it stretches and whips into a
+  // tangle when the ball swings; a single link holds the arc exactly and
+  // draws as the same straight rope (drawWrecker draws anchor to ball).
+  world.addLink(anchor, ball, { stiff: 1, breakable: false, kind: 'rope' });
   const part = { kind: 'wrecker', pts: [anchor, ball], links: [], meta: {} };
   world.parts.push(part);
   return { part, ball, anchor };
